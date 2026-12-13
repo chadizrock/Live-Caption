@@ -1,0 +1,140 @@
+# Live Caption Translator
+
+Real-time captions with automatic translation for **any audio playing on your device**:
+Korean video in VLC, YouTube in Chrome/Edge/Firefox, a game, a call -> captions in English
+(or Tagalog, Spanish, Japanese, ...) in a movable bar on top of the screen.
+
+```
+engine.py          shared core: audio -> speech recognition (Whisper) -> translation
+windows_app.py     Windows app: captures system audio + caption overlay + settings window
+server.py          runs the engine for the Android app
+android/           Android app (complete Gradle project, Kotlin)
+installer/         PyInstaller + Inno Setup files that make the Windows installer
+.github/workflows/ build.yml - builds the APK and the Windows installer automatically
+```
+
+---------------------------------------------------------------------------------------------------
+
+## Get the APK and the Windows installer from GitHub
+
+### 1. Upload the project
+Install Git (or GitHub Desktop), create an empty repository on github.com, then in this folder:
+
+```
+git init
+git add .
+git commit -m "Live Caption Translator"
+git branch -M main
+git remote add origin https://github.com/YOUR-NAME/YOUR-REPO.git
+git push -u origin main
+```
+Use Git or GitHub Desktop rather than the website's "upload files" button: the website often
+skips the hidden `.github` folder, and then nothing gets built.
+
+### 2. Let GitHub build it
+Open the **Actions** tab of your repo. The workflow *Build APK and Windows installer* starts by
+itself after the push (about 5 minutes for Android, 10-15 for Windows). When both jobs are green,
+open the run and download from **Artifacts**:
+
+- `LiveCaptionTranslator-apk` -> `LiveCaptionTranslator.apk`
+- `LiveCaptionTranslator-windows-installer` -> `LiveCaptionTranslator-Setup-0.0.0-dev.exe`
+
+(Artifacts are zipped by GitHub; unzip once. They are kept for 90 days.)
+
+### 3. Make a proper download page (Release)
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+This builds again and publishes a **Release** with both files attached, so anyone can download
+them from the *Releases* section on your repo page.
+
+### Installing
+- **Windows:** run the installer. Windows SmartScreen may say "Windows protected your PC" because the
+  installer is not code-signed: click **More info -> Run anyway**. After installing, start
+  *Live Caption Translator* from the Start menu. First start downloads the speech model.
+- **Android:** copy the APK to the phone, open it, and allow *Install unknown apps* when asked.
+  Android 10 or newer. The app also needs `server.py` running on a PC (see below).
+
+### Optional: a stable Android signing key
+Without this, every build gets a different temporary key, so a new APK cannot update an older
+one (uninstall the old app first). To fix that, create a key once:
+
+```
+keytool -genkeypair -v -keystore release.jks -alias livecaption -keyalg RSA -keysize 2048 -validity 10000
+```
+then in the repo go to *Settings -> Secrets and variables -> Actions* and add:
+`ANDROID_KEYSTORE_BASE64` (the file as base64: PowerShell
+`[Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks"))`), `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS` (`livecaption`), `ANDROID_KEY_PASSWORD`. Keep `release.jks` somewhere safe
+and never commit it.
+
+### If a build fails
+Open the failed run, click the red step, and copy the last 30 lines of the log. The Windows job
+runs a self-test of the built app (it loads the speech model once), so most packaging problems show
+up right there.
+
+---------------------------------------------------------------------------------------------------
+
+## Windows app
+
+Installer version: just use the installer above. To run from source instead
+(Python 3.10-3.12):
+
+```
+pip install -r requirements.txt
+python windows_app.py
+```
+
+A settings window opens: spoken language (or Auto-detect), language to read, translator and
+speech model, then **Start captions**. Captions appear after about 1-3 seconds: a live draft
+first, then the final sentence after a pause.
+
+**Caption bar:** drag to move; right-click for *Show original text*, *Pause*, *Larger/Smaller
+text*, *Quit*. It hides after 6 seconds of silence.
+
+| Option | When to use |
+|---|---|
+| Google Translate | Best quality; needs internet. |
+| Argos | Offline after a one-time pack download (`pip install argostranslate`, run from source). |
+| Whisper -> English only | Simplest offline option, English output only. |
+| Model tiny/base | Slow or old PC. |
+| Model small | Good default. |
+| Model medium / large-v3-turbo | More accurate, needs a fast PC. |
+
+**Notes**
+- The installer build runs on the CPU. For an NVIDIA GPU, run from source and
+  `pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`, then pick "NVIDIA GPU (CUDA)".
+- Audio is captured from the **default output device**; restart the app after switching
+  speakers/headphones.
+- Players using *exclusive* fullscreen can hide the caption bar; use borderless/windowed.
+- Music captioned as speech? `python windows_app.py --threshold 0.02`.
+- Settings and a log file live in `%APPDATA%\LiveCaptionTranslator`.
+
+---------------------------------------------------------------------------------------------------
+
+## Android app
+
+The phone captures the audio; a PC (or server) does the recognition and translation.
+
+1. On the PC: `pip install -r requirements-server.txt` then `python server.py`. It prints an
+   address such as `192.168.1.20:8765`. Phone and PC on the same Wi-Fi; allow Python through
+   Windows Firewall on private networks. Optional environment variables: `LC_MODEL=base`,
+   `LC_DEVICE=cuda`, `LC_TRANSLATOR=argos`. There is no password, so keep it on your home network.
+2. On the phone: open the app, enter the address, the spoken language (`ko`, `ja`, `auto`, ...)
+   and the target (`en`, `tl`, ...), press **Start captions**, and allow *Display over other
+   apps*, microphone (Android requires it for audio capture) and the capture prompt.
+3. Play a video in any app. Long-press the caption bar or use the notification's Stop button to quit.
+
+Some streaming/DRM apps forbid other apps from recording their audio; those will show no captions.
+To build locally instead of on GitHub: open the `android` folder in Android Studio.
+
+---------------------------------------------------------------------------------------------------
+
+## How it works
+
+1. Loopback/playback capture grabs the audio that is being played.
+2. A volume gate finds where speech starts and ends; while someone speaks, the last few seconds are
+   re-recognised every ~1.2 s (live draft); a pause finalises the sentence.
+3. Whisper (faster-whisper) transcribes; the chosen translator converts the text.
+4. The caption bar shows the translation, optionally with the original line above it.

@@ -1,0 +1,8 @@
+# Windows app
+numpy
+scipy
+faster-whisper>=1.1.0
+deep-translator
+PyAudioWPatch
+# optional: offline translation backend ("Argos")
+# argostranslate
