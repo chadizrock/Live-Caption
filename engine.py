@@ -8,9 +8,13 @@ Used by windows_app.py (local) and server.py (for the Android app).
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 import queue
 import threading
+import time
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -35,6 +39,15 @@ TARGET_LANGUAGES = {k: v for k, v in SOURCE_LANGUAGES.items() if v != "auto"}
 TARGET_LANGUAGES["Cebuano"] = "ceb"  # Google backend only
 
 _GOOGLE_CODES = {"zh": "zh-CN"}
+
+# How quickly captions appear / settle. step = seconds between live updates, end_silence = pause
+# that ends a sentence, max_utterance = longest caption chunk, reuse_partial = skip the final
+# re-decode when the last live update already covers the whole sentence (faster, a bit less exact).
+PRESETS = {
+    "fast":     dict(step_seconds=0.5, end_silence=0.45, max_utterance=6.0,  reuse_partial=True),
+    "balanced": dict(step_seconds=0.8, end_silence=0.6,  max_utterance=8.0,  reuse_partial=True),
+    "accurate": dict(step_seconds=1.2, end_silence=0.8,  max_utterance=12.0, reuse_partial=False),
+}
 
 
 def _g(code: str) -> str:
@@ -203,23 +216,73 @@ def _ensure_argos_pair(src: str, tgt: str, status: Callable[[str], None]):
         install("en", tgt)
 
 
+_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                     "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"}
+
+
+def _http_json(url: str, timeout: float = 6.0):
+    req = urllib.request.Request(url, headers=_UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _tier_google(text: str, src: str, tgt: str, detected=None) -> str:
+    """Google's free web endpoint (no key, no extra packages)."""
+    q = urllib.parse.urlencode({"client": "gtx", "sl": "auto" if src == "auto" else _g(src),
+                                "tl": _g(tgt), "dt": "t", "q": text})
+    data = _http_json("https://translate.googleapis.com/translate_a/single?" + q)
+    out = "".join(part[0] for part in data[0] if part and part[0])
+    if not out:
+        raise RuntimeError("empty answer")
+    return out
+
+
+def _tier_mymemory(text: str, src: str, tgt: str, detected=None) -> str:
+    """MyMemory free service (no key; limited to a few thousand characters per day)."""
+    code = src if src != "auto" else (detected or "")
+    pair = f"{_g(code) if code else 'Autodetect'}|{_g(tgt)}"
+    data = _http_json("https://api.mymemory.translated.net/get?"
+                      + urllib.parse.urlencode({"q": text, "langpair": pair}))
+    out = (data.get("responseData") or {}).get("translatedText") or ""
+    if not out or "MYMEMORY WARNING" in out.upper():
+        raise RuntimeError("no answer or daily limit reached")
+    return out
+
+
+def _tier_deep(text: str, src: str, tgt: str, detected=None) -> str:
+    from deep_translator import GoogleTranslator
+    return GoogleTranslator(source="auto" if src == "auto" else _g(src), target=_g(tgt)).translate(text)
+
+
 class Translator:
-    """backend: google | argos | whisper | none"""
+    """backend: google (3 free online services tried in turn) | argos (offline) | whisper | none"""
+
+    last_error: Optional[str] = None   # set when the last translate() call failed
 
     def __init__(self, backend: str, source: str = "auto", target: str = "en",
                  status: Callable[[str], None] = lambda s: None):
         self.backend, self.source, self.target = backend, source, target
-        self._impl = None
         self._cache: dict = {}
-        if backend == "google":
-            from deep_translator import GoogleTranslator
-            self._impl = GoogleTranslator(source="auto" if source == "auto" else _g(source),
-                                          target=_g(target))
-        elif backend == "argos":
-            if source != "auto":
-                _ensure_argos_pair(source, target, status)
+        self._tiers = [("google", _tier_google), ("mymemory", _tier_mymemory), ("deep", _tier_deep)]
+        self._down_until = 0.0
+        if backend == "argos" and source != "auto":
+            _ensure_argos_pair(source, target, status)
 
-    last_error: Optional[str] = None   # set when the last translate() call failed
+    def _online(self, text: str, detected) -> str:
+        errors = []
+        for i, (name, fn) in enumerate(list(self._tiers)):
+            try:
+                out = fn(text, self.source, self.target, detected)
+                if not out:
+                    raise RuntimeError("empty answer")
+                if self.target == "en" and out.strip() == text and not text.isascii():
+                    raise RuntimeError("returned the text unchanged")
+                if i:                                   # remember the service that works
+                    self._tiers.insert(0, self._tiers.pop(i))
+                return out
+            except Exception as e:
+                errors.append(f"{name}: {type(e).__name__}: {e}")
+        raise RuntimeError("; ".join(errors))
 
     def translate(self, text: str, detected: Optional[str] = None) -> str:
         """Returns the translation. On failure returns the original text and sets last_error."""
@@ -230,20 +293,20 @@ class Translator:
         key = (text, detected)
         if key in self._cache:
             return self._cache[key]
+        if time.time() < self._down_until:              # offline: don't stall every caption
+            self.last_error = self._last_fail
+            return text
         try:
             if self.backend == "google":
-                out = self._impl.translate(text)
-                if not out:
-                    raise RuntimeError("Google returned no translation")
+                out = self._online(text, detected)
             else:  # argos
                 import argostranslate.translate as tr
                 src = self.source if self.source != "auto" else (detected or "en")
                 out = tr.translate(text, src, self.target)
-            # Foreign text that comes back unchanged means the translation did not really happen
-            if self.target == "en" and out.strip() == text and not text.isascii():
-                raise RuntimeError("translation came back unchanged")
-        except Exception as e:  # network problems etc. - never crash the caption loop
-            self.last_error = f"{type(e).__name__}: {e}"
+        except Exception as e:  # never crash the caption loop
+            self._last_fail = f"{type(e).__name__}: {e}"
+            self.last_error = self._last_fail
+            self._down_until = time.time() + 8
             print("translation error:", self.last_error)
             return text
         if len(self._cache) > 500:
@@ -272,16 +335,24 @@ class CaptionEngine:
                  on_status: Optional[Callable[[str], None]] = None,
                  model_size: str = "small", source: str = "auto", target: str = "en",
                  translator: str = "google", device: str = "auto",
-                 silence_rms: float = 0.006, step_seconds: float = 1.2,
-                 end_silence: float = 0.7, max_utterance: float = 15.0, model=None):
+                 silence_rms: float = 0.006, speed: str = "balanced",
+                 step_seconds: Optional[float] = None, end_silence: Optional[float] = None,
+                 max_utterance: Optional[float] = None, reuse_partial: Optional[bool] = None,
+                 model=None):
         if translator == "whisper" and target != "en":
             raise ValueError("The 'whisper' translator can only translate into English.")
         self.on_caption = on_caption
         self.on_status = on_status or (lambda s: None)
         self.model_size, self.source, self.target = model_size, source, target
         self.translator, self.device = translator, device
-        self.silence_rms, self.step = silence_rms, step_seconds
-        self.end_silence, self.max_utt = end_silence, max_utterance
+        preset = dict(PRESETS.get(speed, PRESETS["balanced"]))
+        for k, v in (("step_seconds", step_seconds), ("end_silence", end_silence),
+                     ("max_utterance", max_utterance), ("reuse_partial", reuse_partial)):
+            if v is not None:
+                preset[k] = v
+        self.silence_rms = silence_rms
+        self.step, self.end_silence = preset["step_seconds"], preset["end_silence"]
+        self.max_utt, self.reuse_partial = preset["max_utterance"], preset["reuse_partial"]
         self.model = model
         self._q: "queue.Queue[np.ndarray]" = queue.Queue()
         self._tq: "queue.Queue" = queue.Queue()
@@ -356,6 +427,7 @@ class CaptionEngine:
         sr = SAMPLE_RATE
         buf = np.zeros(0, np.float32)
         speech, silence, since = False, 0, 0
+        dec_len, dec_text, dec_lang = 0, "", ""      # the last live decode of this sentence
         while self._running:
             chunk = self._drain()
             if chunk is None or len(chunk) == 0:
@@ -382,13 +454,19 @@ class CaptionEngine:
                 if ended:                         # trim trailing silence before final decode
                     cut = max(0, min(silence - int(0.2 * sr), len(buf) - sr // 2))
                     audio = buf[: len(buf) - cut]
-                text, lang = self._transcribe(audio)
+                speech_end = len(buf) - (silence if silence < len(buf) else 0)
+                if ended and self.reuse_partial and dec_text and dec_len >= speech_end - int(0.25 * sr):
+                    text, lang = dec_text, dec_lang   # last live update already covers everything
+                else:
+                    text, lang = self._transcribe(audio)
+                    dec_len, dec_text, dec_lang = len(buf), text, lang
                 since = 0
                 if text and (ended or text != self._last_partial):
                     self._emit(text, lang, final=ended, audio=audio)
                     self._last_partial = "" if ended else text
                 if ended:
                     buf, speech, silence = np.zeros(0, np.float32), False, 0
+                    dec_len, dec_text, dec_lang = 0, "", ""
 
     def _decode(self, audio: np.ndarray, task: str):
         segments, info = self.model.transcribe(
@@ -442,7 +520,7 @@ class CaptionEngine:
                 if err:
                     backup = self._whisper_english(audio) if (self.target == "en" and audio is not None) else ""
                     if backup:
-                        out, note = backup, "Translator not working - using Whisper's built-in English translation"
+                        out, note = backup, f"Translator not working ({err[:90]}) - using Whisper's built-in English"
                     else:
                         note = f"Translation failed ({err[:70]}) - showing original text"
                 cap = Caption(text, out, final, lang, note)

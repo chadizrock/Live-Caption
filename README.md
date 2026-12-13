@@ -94,12 +94,18 @@ A settings window opens: spoken language (or Auto-detect), language to read, tra
 speech model, then **Start captions**. Captions appear after about 1-3 seconds: a live draft
 first, then the final sentence after a pause.
 
-**Caption bar:** drag to move; right-click for *Show original text*, *Pause*, *Larger/Smaller
-text*, *Quit*. It hides after 6 seconds of silence.
+**Caption bar:** drag to move; right-click for *Show original text*, *Pause*, *Hide text after
+speech ends*, *Larger/Smaller text*, *Quit*. The text disappears by itself shortly after the
+speaker stops (1 second by default; change it in the settings window or the right-click menu) and
+a new sentence always replaces the old one, so old words never pile up.
+
+**Speed:** *Caption speed* in the settings window chooses *Fastest*, *Balanced* or *Most accurate*.
+For the quickest captions use *Fastest* with the `base` or `tiny` model; if captions lag, pick a
+smaller model. On Android the server uses `LC_SPEED=fast` by default (`balanced` / `accurate` also work).
 
 | Option | When to use |
 |---|---|
-| Google Translate | Best quality; needs internet. |
+| Google Translate | Best quality; needs internet. Tries Google, then MyMemory, then a third service. If all fail, English captions still come from Whisper and an orange line says why. |
 | Argos | Offline after a one-time pack download (`pip install argostranslate`, run from source). |
 | Whisper -> English only | Simplest offline option, English output only. |
 | Model tiny/base | Slow or old PC. |
@@ -124,7 +130,7 @@ The phone captures the audio; a PC (or server) does the recognition and translat
 1. On the PC: `pip install -r requirements-server.txt` then `python server.py`. It prints an
    address such as `192.168.1.20:8765`. Phone and PC on the same Wi-Fi; allow Python through
    Windows Firewall on private networks. Optional environment variables: `LC_MODEL=base`,
-   `LC_DEVICE=cuda`, `LC_TRANSLATOR=argos`. There is no password, so keep it on your home network.
+   `LC_DEVICE=cuda`, `LC_TRANSLATOR=argos`, `LC_SPEED=balanced`. There is no password, so keep it on your home network.
 2. On the phone: open the app, enter the address, the spoken language (`ko`, `ja`, `auto`, ...)
    and the target (`en`, `tl`, ...), press **Start captions**, and allow *Display over other
    apps*, microphone (Android requires it for audio capture) and the capture prompt.

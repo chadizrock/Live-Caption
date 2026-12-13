@@ -24,7 +24,7 @@ from engine import (SAMPLE_RATE, SOURCE_LANGUAGES, TARGET_LANGUAGES, Caption, Ca
 APP_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "LiveCaptionTranslator"
 SETTINGS_FILE = APP_DIR / "settings.json"
 DEFAULTS = {"source": "auto", "target": "en", "model": "small",
-            "translator": "google", "device": "auto"}
+            "translator": "google", "device": "auto", "speed": "fast", "hide_after": 1.0}
 
 MODELS = {
     "tiny   - fastest, least accurate": "tiny",
@@ -40,6 +40,14 @@ TRANSLATORS = {
     "Transcribe only (no translation)": "none",
 }
 DEVICES = {"Automatic": "auto", "CPU": "cpu", "NVIDIA GPU (CUDA)": "cuda"}
+SPEEDS = {
+    "Fastest - captions appear almost instantly": "fast",
+    "Balanced": "balanced",
+    "Most accurate - slower": "accurate",
+}
+# how long the text stays after the speaker stops (seconds)
+HIDE_CHOICES = {"Right away (0.5 s)": 0.5, "1 second": 1.0, "2 seconds": 2.0,
+                "3 seconds": 3.0, "5 seconds": 5.0}
 
 
 # ----------------------------------------------------------------------------- audio capture
@@ -97,8 +105,11 @@ class LoopbackCapture:
 class Overlay:
     BG = "#111111"
 
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, hide_delay: float = 1.0):
         self.root = root
+        self.hide_delay = float(hide_delay)
+        self.last_final = True
+        self.linger = None        # fixed display time for status messages
         self.paused = False
         self.show_original = tk.BooleanVar(value=True)
         self.paused_var = tk.BooleanVar(value=False)
@@ -138,6 +149,12 @@ class Overlay:
         self.menu.add_checkbutton(label="Show original text", variable=self.show_original)
         self.menu.add_checkbutton(label="Pause captions", variable=self.paused_var,
                                   command=self._toggle_pause)
+        self.hide_var = tk.DoubleVar(value=self.hide_delay)
+        sub = tk.Menu(self.menu, tearoff=0)
+        for label, secs in HIDE_CHOICES.items():
+            sub.add_radiobutton(label=label, value=secs, variable=self.hide_var,
+                                command=lambda: setattr(self, "hide_delay", self.hide_var.get()))
+        self.menu.add_cascade(label="Hide text after speech ends", menu=sub)
         self.menu.add_command(label="Larger text", command=lambda: self._resize(+2))
         self.menu.add_command(label="Smaller text", command=lambda: self._resize(-2))
         self.menu.add_separator()
@@ -166,7 +183,7 @@ class Overlay:
         self.menu.tk_popup(e.x_root, e.y_root)
 
     @staticmethod
-    def _tail(s: str, n: int = 220) -> str:
+    def _tail(s: str, n: int = 160) -> str:
         return s if len(s) <= n else "..." + s[-n:]
 
     def set_text(self, original: str, translated: str, final: bool, status: bool = False,
@@ -177,22 +194,28 @@ class Overlay:
                           fg="#9a9a9a" if status else ("white" if final else "#e4e4e4"))
         self.last_update = time.time()
         self.sticky = sticky
+        self.last_final = final
+        self.linger = 4.0 if (status and not sticky) else None
         if not self.visible:
             self.root.deiconify()
             self.visible = True
 
-    def hide_if_idle(self, seconds=6.0):
-        if self.visible and not self.sticky and time.time() - self.last_update > seconds:
+    def hide_if_idle(self):
+        """Text disappears shortly after the speech ends and is wiped, so old words never linger."""
+        if not self.visible or self.sticky:
+            return
+        if self.linger is not None:
+            limit = self.linger
+        elif self.last_final:
+            limit = self.hide_delay                  # sentence finished: hide after the chosen delay
+        else:
+            limit = max(self.hide_delay, 4.0)        # safety net if the final update never comes
+        if time.time() - self.last_update > limit:
+            self.note.config(text="")
+            self.orig.config(text="")
+            self.trans.config(text="")
             self.root.withdraw()
             self.visible = False
-
-
-def beep():
-    try:
-        import winsound
-        winsound.MessageBeep(winsound.MB_ICONASTERISK)
-    except Exception:
-        pass
 
 
 # ----------------------------------------------------------------------------- settings dialog
@@ -228,7 +251,7 @@ def settings_dialog(cfg: dict):
 
     def row(r, label, key, mapping):
         ttk.Label(frm, text=label).grid(row=r, column=0, sticky="w", pady=5)
-        var = tk.StringVar(value=_name_for(mapping, cfg[key]))
+        var = tk.StringVar(value=_name_for(mapping, cfg.get(key, DEFAULTS[key])))
         ttk.Combobox(frm, textvariable=var, values=list(mapping), state="readonly",
                      width=44).grid(row=r, column=1, padx=(12, 0), pady=5)
         vars_[key] = (var, mapping)
@@ -238,9 +261,11 @@ def settings_dialog(cfg: dict):
     row(2, "Translator", "translator", TRANSLATORS)
     row(3, "Speech model", "model", MODELS)
     row(4, "Run on", "device", DEVICES)
+    row(5, "Caption speed", "speed", SPEEDS)
+    row(6, "Hide text after speech ends", "hide_after", HIDE_CHOICES)
     ttk.Label(frm, foreground="#666",
               text="Tip: right-click the caption bar for options. Drag it to move it.",
-              ).grid(row=5, column=0, columnspan=2, pady=(10, 4), sticky="w")
+              ).grid(row=7, column=0, columnspan=2, pady=(10, 4), sticky="w")
 
     def start():
         chosen = {k: m[v.get()] for k, (v, m) in vars_.items()}
@@ -251,7 +276,7 @@ def settings_dialog(cfg: dict):
         result.update(chosen)
         win.destroy()
 
-    ttk.Button(frm, text="Start captions", command=start).grid(row=6, column=0, columnspan=2,
+    ttk.Button(frm, text="Start captions", command=start).grid(row=8, column=0, columnspan=2,
                                                                pady=(8, 0), ipadx=20)
     win.mainloop()
     return result or None
@@ -278,7 +303,7 @@ def self_test() -> int:
     import importlib
     bad = []
     for m in ("tkinter", "numpy", "scipy.signal", "faster_whisper", "ctranslate2", "onnxruntime",
-              "av", "tokenizers", "pyaudiowpatch", "deep_translator"):
+              "av", "tokenizers", "pyaudiowpatch"):
         try:
             importlib.import_module(m)
             print("ok  ", m)
@@ -299,13 +324,11 @@ def self_test() -> int:
         bad.append("model run")
         print("FAIL model run:", repr(e))
     try:
-        from deep_translator import GoogleTranslator
-        out = GoogleTranslator(source="ko", target="en").translate("안녕하세요")
-        print("google translate test:", repr(out))
-        if not out or out == "안녕하세요":
-            print("WARN google translate gave no real translation (network may block it)")
+        from engine import _tier_google
+        out = _tier_google("안녕하세요", "ko", "en")
+        print("web translator test:", repr(out))
     except Exception as e:
-        print("WARN google translate test failed:", repr(e))
+        print("WARN web translator test failed (network may block it):", repr(e))
     print("SELF TEST", "FAILED: " + ", ".join(bad) if bad else "PASSED")
     return 1 if bad else 0
 
@@ -319,6 +342,9 @@ def main():
     ap.add_argument("--source"), ap.add_argument("--target"), ap.add_argument("--model")
     ap.add_argument("--translator", choices=list(TRANSLATORS.values()))
     ap.add_argument("--device", choices=list(DEVICES.values()))
+    ap.add_argument("--speed", choices=list(SPEEDS.values()))
+    ap.add_argument("--hide-after", type=float, dest="hide_after",
+                    help="seconds before the text disappears after speech ends")
     ap.add_argument("--threshold", type=float, default=0.006,
                     help="volume level treated as speech (raise it if music triggers captions)")
     args = ap.parse_args()
@@ -332,7 +358,7 @@ def main():
         pass
 
     cfg = load_settings()
-    for k in ("source", "target", "model", "translator", "device"):
+    for k in ("source", "target", "model", "translator", "device", "speed", "hide_after"):
         if getattr(args, k) is not None:
             cfg[k] = getattr(args, k)
     if not args.no_gui:
@@ -342,14 +368,15 @@ def main():
     save_settings(cfg)
 
     root = tk.Tk()
-    overlay = Overlay(root)
+    overlay = Overlay(root, cfg.get("hide_after", 1.0))
     ui_q: "queue.Queue" = queue.Queue()
 
     engine = CaptionEngine(
         on_caption=lambda c: ui_q.put(("cap", c)),
         on_status=lambda s: ui_q.put(("status", s)),
         model_size=cfg["model"], source=cfg["source"], target=cfg["target"],
-        translator=cfg["translator"], device=cfg["device"], silence_rms=args.threshold)
+        translator=cfg["translator"], device=cfg["device"], silence_rms=args.threshold,
+        speed=cfg.get("speed", "fast"))
     engine.start()
 
     capture = LoopbackCapture(lambda x: None if overlay.paused else engine.feed(x))

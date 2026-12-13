@@ -25,6 +25,7 @@ app = FastAPI()
 MODEL = os.environ.get("LC_MODEL", "small")
 DEVICE = os.environ.get("LC_DEVICE", "auto")
 TRANSLATOR = os.environ.get("LC_TRANSLATOR", "google")
+SPEED = os.environ.get("LC_SPEED", "fast")          # fast | balanced | accurate
 
 
 @app.websocket("/ws")
@@ -43,7 +44,8 @@ async def caption_socket(ws: WebSocket, src: str = "auto", tgt: str = "en",
                                        "translated": c.translated, "note": c.note, "final": c.final,
                                        "language": c.language}),
             on_status=lambda s: push({"type": "status", "text": s}),
-            model_size=MODEL, source=src, target=tgt, translator=translator, device=DEVICE)
+            model_size=MODEL, source=src, target=tgt, translator=translator, device=DEVICE,
+            speed=SPEED)
     except ValueError as e:
         await ws.send_text(json.dumps({"type": "status", "text": str(e)}))
         await ws.close()

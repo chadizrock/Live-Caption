@@ -132,13 +132,14 @@ class CaptionService : Service() {
         overlay = tv
     }
 
-    private fun setCaption(text: String) {
+    // hideAfterMs: finished sentence -> short, still speaking -> safety net, status -> a bit longer
+    private fun setCaption(text: String, hideAfterMs: Long = 4000) {
         main.post {
             val tv = overlay ?: return@post
-            tv.text = if (text.length > 220) "..." + text.takeLast(220) else text
+            tv.text = if (text.length > 160) "..." + text.takeLast(160) else text
             tv.visibility = View.VISIBLE
             main.removeCallbacks(hideRunnable)
-            main.postDelayed(hideRunnable, 6000)
+            main.postDelayed(hideRunnable, hideAfterMs)
         }
     }
 
@@ -149,8 +150,12 @@ class CaptionService : Service() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
                     val j = JSONObject(text)
-                    if (j.getString("type") == "caption") setCaption(j.optString("translated"))
-                    else setCaption(j.optString("text"))
+                    if (j.getString("type") == "caption") {
+                        val done = j.optBoolean("final", false)
+                        setCaption(j.optString("translated"), if (done) 1200 else 4000)
+                    } else {
+                        setCaption(j.optString("text"), 5000)
+                    }
                 } catch (_: Exception) { }
             }
 
