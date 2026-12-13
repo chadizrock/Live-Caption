@@ -104,6 +104,7 @@ class Overlay:
         self.paused_var = tk.BooleanVar(value=False)
         self.size = 24
         self.last_update = 0.0
+        self.sticky = False      # status messages stay on screen until something replaces them
         self.visible = True
         self.on_quit = root.destroy
 
@@ -122,11 +123,14 @@ class Overlay:
                              wraplength=width - 40)
         self.trans = tk.Label(root, text="", fg="white", bg=self.BG, justify="center",
                               wraplength=width - 40)
-        self.orig.pack(padx=20, pady=(10, 0))
+        self.note = tk.Label(root, text="", fg="#ffb74d", bg=self.BG, justify="center",
+                             wraplength=width - 40, font=("Segoe UI", 11))
+        self.note.pack(padx=20, pady=(8, 0))
+        self.orig.pack(padx=20, pady=(2, 0))
         self.trans.pack(padx=20, pady=(2, 12))
         self._apply_fonts()
 
-        for w in (root, self.orig, self.trans):
+        for w in (root, self.note, self.orig, self.trans):
             w.bind("<ButtonPress-1>", self._drag_start)
             w.bind("<B1-Motion>", self._drag_move)
             w.bind("<Button-3>", self._menu)
@@ -165,19 +169,30 @@ class Overlay:
     def _tail(s: str, n: int = 220) -> str:
         return s if len(s) <= n else "..." + s[-n:]
 
-    def set_text(self, original: str, translated: str, final: bool, status: bool = False):
+    def set_text(self, original: str, translated: str, final: bool, status: bool = False,
+                 sticky: bool = False, note: str = ""):
+        self.note.config(text=note)
         self.orig.config(text=self._tail(original) if self.show_original.get() else "")
         self.trans.config(text=self._tail(translated),
                           fg="#9a9a9a" if status else ("white" if final else "#e4e4e4"))
         self.last_update = time.time()
+        self.sticky = sticky
         if not self.visible:
             self.root.deiconify()
             self.visible = True
 
     def hide_if_idle(self, seconds=6.0):
-        if self.visible and time.time() - self.last_update > seconds:
+        if self.visible and not self.sticky and time.time() - self.last_update > seconds:
             self.root.withdraw()
             self.visible = False
+
+
+def beep():
+    try:
+        import winsound
+        winsound.MessageBeep(winsound.MB_ICONASTERISK)
+    except Exception:
+        pass
 
 
 # ----------------------------------------------------------------------------- settings dialog
@@ -283,6 +298,14 @@ def self_test() -> int:
     except Exception as e:
         bad.append("model run")
         print("FAIL model run:", repr(e))
+    try:
+        from deep_translator import GoogleTranslator
+        out = GoogleTranslator(source="ko", target="en").translate("안녕하세요")
+        print("google translate test:", repr(out))
+        if not out or out == "안녕하세요":
+            print("WARN google translate gave no real translation (network may block it)")
+    except Exception as e:
+        print("WARN google translate test failed:", repr(e))
     print("SELF TEST", "FAILED: " + ", ".join(bad) if bad else "PASSED")
     return 1 if bad else 0
 
@@ -353,9 +376,12 @@ def main():
                     continue
                 if kind == "cap":
                     c: Caption = payload
-                    overlay.set_text(c.original, c.translated, c.final)
+                    overlay.set_text(c.original, c.translated, c.final, note=c.note)
                 else:
-                    overlay.set_text("", payload, True, status=True)
+                    ready = payload.startswith("Ready")
+                    overlay.set_text("", payload, True, status=True, sticky=not ready)
+                    if ready:
+                        beep()
         except queue.Empty:
             pass
         overlay.hide_if_idle()

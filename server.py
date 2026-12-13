@@ -40,7 +40,7 @@ async def caption_socket(ws: WebSocket, src: str = "auto", tgt: str = "en",
     try:
         engine = CaptionEngine(
             on_caption=lambda c: push({"type": "caption", "original": c.original,
-                                       "translated": c.translated, "final": c.final,
+                                       "translated": c.translated, "note": c.note, "final": c.final,
                                        "language": c.language}),
             on_status=lambda s: push({"type": "status", "text": s}),
             model_size=MODEL, source=src, target=tgt, translator=translator, device=DEVICE)

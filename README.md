@@ -86,6 +86,10 @@ pip install -r requirements.txt
 python windows_app.py
 ```
 
+**First start:** the app downloads the speech model once (small is about 460 MB). The caption bar
+stays on screen and shows a progress bar with percent and MB. When everything is loaded it shows
+"Ready - play a video or audio with speech" and plays a short beep. Later starts skip the download.
+
 A settings window opens: spoken language (or Auto-detect), language to read, translator and
 speech model, then **Start captions**. Captions appear after about 1-3 seconds: a live draft
 first, then the final sentence after a pause.

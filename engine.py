@@ -7,12 +7,17 @@ Used by windows_app.py (local) and server.py (for the Android app).
 """
 from __future__ import annotations
 
+import fnmatch
+import os
 import queue
 import threading
 from dataclasses import dataclass
 from typing import Callable, Optional
 
 import numpy as np
+
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")             # plain downloads: easy to measure
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 SAMPLE_RATE = 16000
 FRAME = 320  # 20 ms at 16 kHz
@@ -42,6 +47,7 @@ class Caption:
     translated: str    # text to display (translated, or the transcript if no translation)
     final: bool        # False = still being refined, True = sentence finished
     language: str      # detected language code
+    note: str = ""    # warning shown to the user (e.g. translator problem)
 
 
 # --------------------------------------------------------------------------- model
@@ -64,14 +70,102 @@ def _pick_device(device: str):
     return "cpu", "int8"
 
 
-def get_model(size: str, device: str = "auto"):
-    """Load (and cache) a faster-whisper model."""
+_REPOS = {
+    "tiny": "Systran/faster-whisper-tiny",
+    "base": "Systran/faster-whisper-base",
+    "small": "Systran/faster-whisper-small",
+    "medium": "Systran/faster-whisper-medium",
+    "large-v3": "Systran/faster-whisper-large-v3",
+    "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+    "turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+}
+_PATTERNS = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
+
+
+def _hub_cache() -> str:
+    try:
+        from huggingface_hub.constants import HF_HUB_CACHE
+        return HF_HUB_CACHE
+    except Exception:
+        return os.path.join(os.path.expanduser("~"), ".cache", "huggingface", "hub")
+
+
+def _dir_bytes(path: str) -> int:
+    """Bytes stored under path (symlinks skipped so nothing is counted twice)."""
+    total = 0
+    for root, _, files in os.walk(path):
+        for f in files:
+            fp = os.path.join(root, f)
+            try:
+                if not os.path.islink(fp):
+                    total += os.lstat(fp).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _expected_bytes(repo: str):
+    try:
+        from huggingface_hub import HfApi
+        info = HfApi().model_info(repo, files_metadata=True)
+        total = sum((x.size or 0) for x in info.siblings
+                    if any(fnmatch.fnmatch(x.rfilename, p) for p in _PATTERNS))
+        return total or None
+    except Exception:
+        return None
+
+
+def _progress_text(size: str, done: int, total) -> str:
+    head = f"Downloading speech model '{size}' (first time only)"
+    if total:
+        frac = min(done / total, 0.99)
+        n = int(frac * 20)
+        return (f"{head}\n[{chr(9608) * n}{chr(9617) * (20 - n)}] {int(frac * 100)}%"
+                f"  -  {done / 1e6:.0f} / {total / 1e6:.0f} MB")
+    return f"{head}\n{done / 1e6:.0f} MB downloaded so far"
+
+
+def ensure_model(size: str, status: Callable[[str], None]) -> str:
+    """Make sure the model is on disk, reporting download progress; returns a local folder."""
+    repo = _REPOS.get(size)
+    if repo is None:
+        return size                                   # custom name/path: let faster-whisper handle it
+    from huggingface_hub import snapshot_download
+    try:                                              # already downloaded?
+        path = snapshot_download(repo, allow_patterns=_PATTERNS, local_files_only=True)
+        if os.path.exists(os.path.join(path, "model.bin")):
+            return path
+    except Exception:
+        pass
+
+    folder = os.path.join(_hub_cache(), "models--" + repo.replace("/", "--"))
+    total = _expected_bytes(repo)
+    status(_progress_text(size, _dir_bytes(folder), total))
+    stop = threading.Event()
+
+    def watch():
+        while not stop.wait(0.5):
+            status(_progress_text(size, _dir_bytes(folder), total))
+
+    threading.Thread(target=watch, daemon=True, name="download-progress").start()
+    try:
+        return snapshot_download(repo, allow_patterns=_PATTERNS)
+    finally:
+        stop.set()
+
+
+def get_model(size: str, device: str = "auto", status: Optional[Callable[[str], None]] = None):
+    """Load (and cache) a faster-whisper model; reports download progress through status()."""
     dev, ctype = _pick_device(device)
     key = (size, dev)
     with _MODELS_LOCK:
         if key not in _MODELS:
             from faster_whisper import WhisperModel
-            _MODELS[key] = WhisperModel(size, device=dev, compute_type=ctype)
+            path = size
+            if status:
+                path = ensure_model(size, status)
+                status("Loading speech model into memory ...")
+            _MODELS[key] = WhisperModel(path, device=dev, compute_type=ctype)
         return _MODELS[key]
 
 
@@ -125,7 +219,11 @@ class Translator:
             if source != "auto":
                 _ensure_argos_pair(source, target, status)
 
+    last_error: Optional[str] = None   # set when the last translate() call failed
+
     def translate(self, text: str, detected: Optional[str] = None) -> str:
+        """Returns the translation. On failure returns the original text and sets last_error."""
+        self.last_error = None
         text = text.strip()
         if not text or self.backend in ("none", "whisper"):
             return text
@@ -134,14 +232,20 @@ class Translator:
             return self._cache[key]
         try:
             if self.backend == "google":
-                out = self._impl.translate(text) or text
+                out = self._impl.translate(text)
+                if not out:
+                    raise RuntimeError("Google returned no translation")
             else:  # argos
                 import argostranslate.translate as tr
                 src = self.source if self.source != "auto" else (detected or "en")
                 out = tr.translate(text, src, self.target)
+            # Foreign text that comes back unchanged means the translation did not really happen
+            if self.target == "en" and out.strip() == text and not text.isascii():
+                raise RuntimeError("translation came back unchanged")
         except Exception as e:  # network problems etc. - never crash the caption loop
-            print("translation error:", e)
-            out = text
+            self.last_error = f"{type(e).__name__}: {e}"
+            print("translation error:", self.last_error)
+            return text
         if len(self._cache) > 500:
             self._cache.clear()
         self._cache[key] = out
@@ -184,6 +288,9 @@ class CaptionEngine:
         self._running = False
         self._ready = False
         self._last_partial = ""
+        self._flags: set = set()
+        self._announced = False
+        self._flag_lock = threading.Lock()
 
     # -- public API
     def start(self):
@@ -200,6 +307,14 @@ class CaptionEngine:
             self._q.put(np.asarray(audio, dtype=np.float32))
 
     # -- internals
+    def _mark(self, which: str):
+        """Announce 'Ready' once both the speech model and the translator are prepared."""
+        with self._flag_lock:
+            self._flags.add(which)
+            if self._flags >= {"asr", "translator"} and not self._announced:
+                self._announced = True
+                self._status("Ready - play a video or audio with speech")
+
     def _status(self, msg: str):
         try:
             self.on_status(msg)
@@ -209,17 +324,18 @@ class CaptionEngine:
     def _run(self):
         try:
             if self.model is None:
-                self._status(f"Loading model '{self.model_size}' (first run downloads it) ...")
-                self.model = get_model(self.model_size, self.device)
+                self._status(f"Preparing speech model '{self.model_size}' ...")
+                self.model = get_model(self.model_size, self.device, self._status)
+                self._status("Starting speech engine ...")
                 try:  # warm-up; falls back to CPU if the GPU libraries are missing
                     list(self.model.transcribe(np.zeros(SAMPLE_RATE, np.float32))[0])
                 except Exception as e:
                     if self.device == "cpu":
                         raise
                     self._status(f"GPU not usable ({e}); using CPU")
-                    self.model = get_model(self.model_size, "cpu")
+                    self.model = get_model(self.model_size, "cpu", self._status)
             self._ready = True
-            self._status("Listening ...")
+            self._mark("asr")
             self._loop()
         except Exception as e:
             self._status(f"Engine error: {e}")
@@ -269,13 +385,12 @@ class CaptionEngine:
                 text, lang = self._transcribe(audio)
                 since = 0
                 if text and (ended or text != self._last_partial):
-                    self._emit(text, lang, final=ended)
+                    self._emit(text, lang, final=ended, audio=audio)
                     self._last_partial = "" if ended else text
                 if ended:
                     buf, speech, silence = np.zeros(0, np.float32), False, 0
 
-    def _transcribe(self, audio: np.ndarray):
-        task = "translate" if self.translator == "whisper" else "transcribe"
+    def _decode(self, audio: np.ndarray, task: str):
         segments, info = self.model.transcribe(
             audio,
             language=None if self.source == "auto" else self.source,
@@ -285,31 +400,52 @@ class CaptionEngine:
             without_timestamps=True,
         )
         text = " ".join(s.text.strip() for s in segments).strip()
-        if len(text) < 2:
-            return "", info.language
-        return text, info.language
+        return (text if len(text) >= 2 else ""), info.language
 
-    def _emit(self, text: str, lang: str, final: bool):
+    def _transcribe(self, audio: np.ndarray):
+        return self._decode(audio, "translate" if self.translator == "whisper" else "transcribe")
+
+    def _whisper_english(self, audio) -> str:
+        """Backup translation: let Whisper itself translate the audio into English."""
+        try:
+            return self._decode(audio, "translate")[0]
+        except Exception as e:
+            print("whisper fallback error:", e)
+            return ""
+
+    def _emit(self, text: str, lang: str, final: bool, audio=None):
         if not final and self._tq.qsize() > 0:    # translator busy: skip stale partials
             return
-        self._tq.put((text, lang, final))
+        self._tq.put((text, lang, final, audio))
 
     def _translate_loop(self):
+        init_error = None
         try:
             tr = Translator(self.translator, self.source, self.target, self._status)
         except Exception as e:
-            self._status(f"Translator error ({e}); showing transcript only")
+            init_error = f"{type(e).__name__}: {e}"
+            print("translator init error:", init_error)
             tr = Translator("none")
-        direct = self.translator in ("whisper", "none") or tr.backend == "none"
+        self._mark("translator")
+        direct = self.translator in ("whisper", "none")
         while True:
             job = self._tq.get()
             if job is None:
                 break
-            text, lang, final = job
+            text, lang, final, audio = job
             if direct:
                 cap = Caption("", text, final, lang)
             else:
-                cap = Caption(text, tr.translate(text, lang), final, lang)
+                out = text if init_error else tr.translate(text, lang)
+                err = init_error or tr.last_error
+                note = ""
+                if err:
+                    backup = self._whisper_english(audio) if (self.target == "en" and audio is not None) else ""
+                    if backup:
+                        out, note = backup, "Translator not working - using Whisper's built-in English translation"
+                    else:
+                        note = f"Translation failed ({err[:70]}) - showing original text"
+                cap = Caption(text, out, final, lang, note)
             try:
                 self.on_caption(cap)
             except Exception as e:
