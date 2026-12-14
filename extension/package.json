@@ -1,0 +1,10 @@
+{
+  "name": "live-caption-translator-edge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Live Caption Translator - Edge / Chrome extension",
+  "scripts": { "build": "node build.mjs", "test": "node test/segmenter.test.mjs && node test/content.test.mjs" },
+  "dependencies": { "@huggingface/transformers": "^3.3.0" },
+  "devDependencies": { "esbuild": "^0.24.0" }
+}

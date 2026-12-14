@@ -9,6 +9,7 @@ engine.py          shared core: audio -> speech recognition (Whisper) -> transla
 windows_app.py     Windows app: captures system audio + caption overlay + settings window
 server.py          runs the engine for the Android app
 android/           Android app (complete Gradle project, Kotlin)
+extension/         Microsoft Edge / Chrome extension (captions inside the browser)
 installer/         PyInstaller + Inno Setup files that make the Windows installer
 .github/workflows/ build.yml - builds the APK and the Windows installer automatically
 ```
@@ -38,6 +39,7 @@ open the run and download from **Artifacts**:
 
 - `LiveCaptionTranslator-apk` -> `LiveCaptionTranslator.apk`
 - `LiveCaptionTranslator-windows-installer` -> `LiveCaptionTranslator-Setup-0.0.0-dev.exe`
+- `LiveCaptionTranslator-edge-extension` -> `LiveCaptionTranslator-Edge-Extension.zip`
 
 (Artifacts are zipped by GitHub; unzip once. They are kept for 90 days.)
 
@@ -145,6 +147,46 @@ The phone captures the audio; a PC (or server) does the recognition and translat
 
 Some streaming/DRM apps forbid other apps from recording their audio; those will show no captions.
 To build locally instead of on GitHub: open the `android` folder in Android Studio.
+
+---------------------------------------------------------------------------------------------------
+
+## Edge browser extension
+
+Captions for whatever plays in a browser tab (YouTube, any streaming or video site), drawn on top
+of the video, also in fullscreen. White/blue text, a new colour for every sentence, and the text
+disappears shortly after the speaker stops. No installer, so Windows cannot block it.
+
+### Install (Microsoft Edge)
+1. Download `LiveCaptionTranslator-Edge-Extension.zip` from the GitHub *Actions* run (Artifacts) or
+   the *Releases* page, and **unzip it** to a folder you will keep (for example `Documents\LiveCaption-Edge`).
+2. In Edge open `edge://extensions`, switch **Developer mode** on (left side), click **Load unpacked**
+   and choose that folder (the one that contains `manifest.json`).
+3. Click the puzzle icon in the toolbar and pin *Live Caption Translator*.
+
+### Use
+1. Open the tab with the video and **click the extension icon** (you must do this on each tab).
+2. Choose the spoken language and press **Start captions on this tab**.
+3. The first time, the speech model downloads (a progress bar shows in the caption bar). After that it
+   is cached and starts in seconds. A short "Ready" message appears when it is listening.
+4. Press the button again to stop.
+
+### Two engines
+- **In this browser** (default): Whisper runs inside Edge, nothing to install. Output is English
+  translation or the original language. Use `tiny` or `base`; `small` needs a graphics card. It uses
+  WebGPU when Edge offers it, otherwise the slower CPU mode.
+- **My PC engine**: start `python server.py` (see the Android section); the extension streams the
+  tab's audio to it. Best accuracy, and Argos can translate into other languages. Address:
+  `localhost:8765` (or the PC's address shown by `server.py`).
+
+### Limits
+- Only the sound of the browser tab, and only after you click the icon on that tab.
+- Some protected (DRM) sites may deliver silence. Videos that go fullscreen as a bare `<video>` element,
+  or inside an iframe, hide the caption bar.
+- After you move to a different website in the same tab, click the icon and press Start again.
+- If something does not work: `edge://extensions` -> *Live Caption Translator* -> *Details* ->
+  *Inspect views* (service worker / offscreen.html) shows the error messages.
+
+Build it yourself: `cd extension && npm install && npm test && node build.mjs` creates the `dist` folder.
 
 ---------------------------------------------------------------------------------------------------
 

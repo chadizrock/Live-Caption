@@ -1,0 +1,16 @@
+body{width:340px;margin:0;padding:14px 16px 12px;background:#0b0b10;color:#fff;
+     font:13px "Segoe UI",system-ui,sans-serif}
+h1{font-size:16px;margin:0 0 10px;color:#4DA3FF}
+label{display:block;margin:7px 0;color:#fff}
+label.check{display:flex;gap:8px;align-items:center}
+select,input[type=text]{display:block;width:100%;margin-top:3px;padding:5px;background:#16161f;color:#fff;
+     border:1px solid #2b3b55;border-radius:5px;font:inherit;box-sizing:border-box}
+button{width:100%;margin-top:12px;padding:9px;border:0;border-radius:6px;background:#4DA3FF;color:#000;
+     font:600 14px "Segoe UI",system-ui,sans-serif;cursor:pointer}
+button.stop{background:#fff}
+.meter{height:6px;margin-top:10px;background:#16161f;border-radius:3px;overflow:hidden}
+#bar{height:100%;width:0;background:#fff;transition:width .1s}
+#bar.speech{background:#4DA3FF}
+pre{margin:8px 0 0;white-space:pre-wrap;color:#fff;font:12px Consolas,monospace;min-height:34px}
+.hint{margin:6px 0 0;color:#9bbcff;font-size:11px}
+.hidden{display:none}

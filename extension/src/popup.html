@@ -1,0 +1,66 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <h1>Live Caption Translator</h1>
+
+  <label>Speech engine
+    <select id="mode">
+      <option value="local">In this browser (nothing to install)</option>
+      <option value="remote">My PC engine (python server.py)</option>
+    </select>
+  </label>
+
+  <label>Language being spoken <select id="source"></select></label>
+
+  <label class="local">Show captions as
+    <select id="localTarget">
+      <option value="en">English translation</option>
+      <option value="orig">Original language (no translation)</option>
+    </select>
+  </label>
+  <label class="local">Speech model
+    <select id="model">
+      <option value="tiny">tiny - fastest, least accurate</option>
+      <option value="base">base - good balance</option>
+      <option value="small">small - accurate, needs a graphics card</option>
+    </select>
+  </label>
+
+  <label class="remote">Translator
+    <select id="translator">
+      <option value="whisper">Whisper -> English (fastest)</option>
+      <option value="argos">Argos (offline, other languages)</option>
+    </select>
+  </label>
+  <label class="remote">Show captions in <select id="remoteTarget"></select></label>
+  <label class="remote">PC engine address <input id="server" type="text" spellcheck="false"></label>
+
+  <label>Caption speed
+    <select id="speed">
+      <option value="fast">Fastest</option>
+      <option value="balanced">Balanced</option>
+      <option value="accurate">Most accurate</option>
+    </select>
+  </label>
+  <label>Hide text after speech ends
+    <select id="hideAfter">
+      <option value="500">Right away (0.5 s)</option>
+      <option value="1000">1 second</option>
+      <option value="2000">2 seconds</option>
+      <option value="3000">3 seconds</option>
+      <option value="5000">5 seconds</option>
+    </select>
+  </label>
+  <label class="check"><input id="showOriginal" type="checkbox"> Show the original text too</label>
+
+  <button id="go">Start captions on this tab</button>
+  <div class="meter"><div id="bar"></div></div>
+  <pre id="status">Ready.</pre>
+  <p class="hint">Start it on the tab that plays the video. Press the button again to stop.</p>
+  <script src="popup.js"></script>
+</body>
+</html>
