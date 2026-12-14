@@ -73,7 +73,7 @@ for (const [label, amp] of [['very quiet', 0.004], ['normal', 0.05], ['loud', 0.
 // ---- 4. LocalEngine: worker busy -> live updates skipped, finals never lost
 {
   const out = [], status = [];
-  const eng = new LocalEngine({ speed: 'fast', model: 'base', source: 'ko', target: 'en' },
+  const eng = new LocalEngine({ speed: 'fast', model: 'base', source: 'ko', target: 'en', translator: 'whisper' },
                               (c) => out.push(c), (s) => status.push(s));
   eng.start();
   await sleep(60);
@@ -91,5 +91,59 @@ for (const [label, amp] of [['very quiet', 0.004], ['normal', 0.05], ['loud', 0.
   assert.equal(jobs.filter((j) => j.task === 'translate').length, jobs.length, 'task=translate for English output');
   assert.equal(jobs[0].language, 'korean');
   console.log(`4 LocalEngine OK - ${jobs.length} decodes, ${out.length} captions, finals: ${finals.map((c) => c.translated)}`);
+}
+
+// ---- 5. Google Translate: Whisper transcribes (original language), Google translates the text
+async function runEngine(settings) {
+  const out = [];
+  const eng = new LocalEngine({ speed: 'fast', model: 'base', ...settings }, (c) => out.push(c), () => {});
+  eng.start();
+  await sleep(60);
+  const feed = async (a, sec) => { for (let i = 0; i < sec * 10; i++) { eng.push(noise(a)); await sleep(15); } };
+  await feed(0.0003, 1); await feed(0.05, 2.5); await feed(0.0003, 1.5);
+  await sleep(300);
+  return { out, jobs: FakeWorker.last.jobs };
+}
+{
+  let calls = 0;
+  globalThis.fetch = async (url) => {
+    calls++;
+    assert.ok(String(url).startsWith('https://translate.googleapis.com/'), 'asks Google');
+    assert.ok(String(url).includes('tl=en') && String(url).includes('sl=ko'));
+    return { ok: true, json: async () => [[['Hello everyone', '안녕 여러분']], null, 'ko'] };
+  };
+  const { out, jobs } = await runEngine({ source: 'ko', target: 'en', translator: 'google' });
+  const fin = out.filter((c) => c.final);
+  assert.equal(fin.length, 1);
+  assert.equal(fin[0].translated, 'Hello everyone');
+  assert.ok(fin[0].original.startsWith('live text'), 'original text kept for the small line');
+  assert.equal(fin[0].note, '');
+  assert.ok(jobs.every((j) => j.task === 'transcribe'), 'Whisper only transcribes in Google mode');
+  console.log(`5 Google OK - "${fin[0].original}" -> "${fin[0].translated}" (${calls} requests, whisper task = transcribe)`);
+}
+
+// ---- 6. Google unreachable: clear message, original text still shown, no endless waiting
+{
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new TypeError('Failed to fetch'); };
+  const { out } = await runEngine({ source: 'ko', target: 'en', translator: 'google' });
+  const fin = out.filter((c) => c.final);
+  assert.equal(fin.length, 1);
+  assert.ok(fin[0].note.includes('Google Translate could not be reached'), fin[0].note);
+  assert.equal(fin[0].translated, fin[0].original, 'falls back to the original text');
+  assert.ok(calls <= 2, 'stops retrying during the cool-down, calls=' + calls);
+  console.log(`6 Google down -> note: "${fin[0].note}" (only ${calls} request(s))`);
+}
+
+// ---- 7. Whisper -> English and "original only" never call Google
+{
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return { ok: true, json: async () => [[['x']]] }; };
+  const a = await runEngine({ source: 'ko', target: 'en', translator: 'whisper' });
+  assert.ok(a.jobs.every((j) => j.task === 'translate'));
+  const b = await runEngine({ source: 'ko', target: 'en', translator: 'none' });
+  assert.ok(b.jobs.every((j) => j.task === 'transcribe'));
+  assert.equal(calls, 0);
+  console.log('7 Whisper->English uses task=translate, "original only" uses transcribe, no Google calls');
 }
 console.log('ALL OK');

@@ -2,24 +2,29 @@ const LANGS = [['auto', 'Auto-detect'], ['ko', 'Korean'], ['ja', 'Japanese'], ['
   ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['ru', 'Russian'],
   ['pt', 'Portuguese'], ['it', 'Italian'], ['id', 'Indonesian'], ['th', 'Thai'], ['vi', 'Vietnamese'],
   ['hi', 'Hindi'], ['ar', 'Arabic'], ['tr', 'Turkish'], ['tl', 'Tagalog']];
-const DEFAULTS = { mode: 'local', source: 'auto', localTarget: 'en', remoteTarget: 'en',
-  translator: 'whisper', model: 'base', speed: 'fast', hideAfter: '1000',
+const DEFAULTS = { mode: 'local', source: 'auto', localTranslator: 'google', localTarget: 'en',
+  remoteTarget: 'en', translator: 'whisper', model: 'base', speed: 'fast', hideAfter: '1000',
   server: 'localhost:8765', showOriginal: true };
 
 const $ = (id) => document.getElementById(id);
-const FIELDS = ['mode', 'source', 'localTarget', 'remoteTarget', 'translator', 'model', 'speed',
+const FIELDS = ['mode', 'source', 'localTranslator', 'localTarget', 'remoteTarget', 'translator', 'model', 'speed',
   'hideAfter', 'server'];
 let running = false;
 
 for (const [code, name] of LANGS) {
   $('source').add(new Option(name, code));
-  if (code !== 'auto') $('remoteTarget').add(new Option(name, code));
+  if (code !== 'auto') {
+    $('remoteTarget').add(new Option(name, code));
+    $('localTarget').add(new Option(name, code));
+  }
 }
 
 function applyMode() {
   const remote = $('mode').value === 'remote';
   document.querySelectorAll('.local').forEach((e) => e.classList.toggle('hidden', remote));
   document.querySelectorAll('.remote').forEach((e) => e.classList.toggle('hidden', !remote));
+  // the language list only matters for Google Translate (Whisper can only translate to English)
+  $('localTargetRow').classList.toggle('hidden', remote || $('localTranslator').value !== 'google');
 }
 
 function setRunning(r) {
@@ -37,7 +42,10 @@ function readSettings() {
 
 async function init() {
   const saved = { ...DEFAULTS, ...(await chrome.storage.local.get(Object.keys(DEFAULTS))) };
-  for (const f of FIELDS) $(f).value = saved[f];
+  for (const f of FIELDS) {
+    $(f).value = saved[f];
+    if ($(f).value !== String(saved[f])) $(f).value = DEFAULTS[f];   // value no longer offered
+  }
   $('showOriginal').checked = saved.showOriginal;
   applyMode();
   const st = await chrome.runtime.sendMessage({ target: 'background', type: 'getState' });
@@ -46,6 +54,7 @@ async function init() {
 }
 
 $('mode').addEventListener('change', applyMode);
+$('localTranslator').addEventListener('change', applyMode);
 
 $('go').addEventListener('click', async () => {
   if (running) {
@@ -56,10 +65,12 @@ $('go').addEventListener('click', async () => {
   }
   const s = readSettings();
   await chrome.storage.local.set(s);
+  const local = s.mode === 'local';
   const settings = {
-    mode: s.mode, source: s.source, speed: s.speed, model: s.model, translator: s.translator,
+    mode: s.mode, source: s.source, speed: s.speed, model: s.model,
+    translator: local ? s.localTranslator : s.translator,
     server: s.server.trim(), showOriginal: s.showOriginal, hideAfter: Number(s.hideAfter),
-    target: s.mode === 'remote' ? s.remoteTarget : s.localTarget,
+    target: local ? (s.localTranslator === 'google' ? s.localTarget : 'en') : s.remoteTarget,
   };
   if (settings.mode === 'remote' && settings.translator === 'whisper' && settings.target !== 'en') {
     settings.translator = 'argos';             // Whisper can only translate into English

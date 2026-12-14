@@ -1,6 +1,7 @@
 // offscreen.js - captures the tab's audio, runs the speech engine, sends captions back.
 import { Segmenter } from './segmenter.js';
 import { RemoteEngine } from './remote.js';
+import { googleTranslate } from './google.js';
 
 const LANG_NAMES = {
   ko: 'korean', ja: 'japanese', zh: 'chinese', en: 'english', es: 'spanish', fr: 'french',
@@ -36,11 +37,48 @@ export class LocalEngine {
     this.finals = [];
     this.nextId = 1;
     this.worker = null;
+    this.seq = 0;                 // numbers the captions so late translations cannot overwrite newer ones
+    this.shownSeq = 0;
+    this.cache = new Map();
+    this.downUntil = 0;           // after a Google failure, don't wait for it again for a few seconds
+    this.lastError = '';
     this.segmenter = new Segmenter({
       speed: settings.speed,
       requestDecode: (audio, final, utt, len) => this.request(audio, final, utt, len),
-      emit: (c) => this.onCaption(c),
+      emit: (c) => this.deliver(c),
     });
+  }
+
+  /** Whisper's text arrives in c.translated. Optionally pass it through Google Translate. */
+  deliver(c) {
+    const s = this.s;
+    if (s.translator !== 'google' || s.source === s.target) {
+      this.onCaption({ ...c, original: '', note: '' });
+      return;
+    }
+    const seq = ++this.seq;
+    const original = c.translated;
+    this.translate(original).then(({ text, note }) => {
+      if (seq < this.shownSeq) return;                    // a newer caption is already on screen
+      this.shownSeq = seq;
+      this.onCaption({ original, translated: text, note, final: c.final, uid: c.uid, language: c.language });
+    });
+  }
+
+  async translate(text) {
+    if (this.cache.has(text)) return { text: this.cache.get(text), note: '' };
+    const fail = () => ({ text, note: `Google Translate could not be reached (${this.lastError}) - showing the original text` });
+    if (Date.now() < this.downUntil) return fail();
+    try {
+      const out = await googleTranslate(text, this.s.source, this.s.target);
+      if (this.cache.size > 300) this.cache.clear();
+      this.cache.set(text, out);
+      return { text: out, note: '' };
+    } catch (e) {
+      this.lastError = e.message;
+      this.downUntil = Date.now() + 8000;
+      return fail();
+    }
   }
 
   start() {
@@ -95,7 +133,7 @@ export class LocalEngine {
     this.worker.postMessage({
       type: 'decode', id: this.nextId++, audio: job.audio, final: job.final, utt: job.utt, len: job.len,
       language: s.source === 'auto' ? null : LANG_NAMES[s.source],
-      task: s.target === 'orig' ? 'transcribe' : 'translate',
+      task: s.translator === 'whisper' ? 'translate' : 'transcribe',
     }, [job.audio.buffer]);
   }
 

@@ -16,12 +16,14 @@
 
   <label>Language being spoken <select id="source"></select></label>
 
-  <label class="local">Show captions as
-    <select id="localTarget">
-      <option value="en">English translation</option>
-      <option value="orig">Original language (no translation)</option>
+  <label class="local">Translator
+    <select id="localTranslator">
+      <option value="google">Google Translate (online, best quality)</option>
+      <option value="whisper">Whisper -> English (offline)</option>
+      <option value="none">Original language only (no translation)</option>
     </select>
   </label>
+  <label class="local" id="localTargetRow">Show captions in <select id="localTarget"></select></label>
   <label class="local">Speech model
     <select id="model">
       <option value="tiny">tiny - fastest, least accurate</option>

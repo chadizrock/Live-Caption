@@ -171,11 +171,14 @@ disappears shortly after the speaker stops. No installer, so Windows cannot bloc
 4. Press the button again to stop.
 
 ### Two engines
-- **In this browser** (default): Whisper runs inside Edge, nothing to install. Output is English
-  translation or the original language. Use `tiny` or `base`; `small` needs a graphics card. It uses
-  WebGPU when Edge offers it, otherwise the slower CPU mode.
+- **In this browser** (default): Whisper runs inside Edge, nothing to install. Pick a **Translator**:
+  *Google Translate* (default, best quality, any target language; needs internet; only the recognised
+  text is sent to Google, never the sound), *Whisper -> English* (offline) or *Original language only*.
+  If Google cannot be reached, the caption shows the original text plus a short message saying why.
+  Use the `tiny` or `base` model; `small` needs a graphics card. It uses WebGPU when Edge offers it,
+  otherwise the slower CPU mode.
 - **My PC engine**: start `python server.py` (see the Android section); the extension streams the
-  tab's audio to it. Best accuracy, and Argos can translate into other languages. Address:
+  tab's audio to it (Whisper or Argos, fully offline). Best accuracy. Address:
   `localhost:8765` (or the PC's address shown by `server.py`).
 
 ### Limits

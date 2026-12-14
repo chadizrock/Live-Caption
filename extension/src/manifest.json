@@ -5,6 +5,7 @@
   "description": "Live captions and translation for the sound of the current tab. Free: Whisper runs in your browser or on your PC.",
   "minimum_chrome_version": "116",
   "permissions": ["tabCapture", "offscreen", "activeTab", "scripting", "storage"],
+  "host_permissions": ["https://translate.googleapis.com/*"],
   "background": { "service_worker": "background.js" },
   "action": {
     "default_title": "Live Caption Translator",
