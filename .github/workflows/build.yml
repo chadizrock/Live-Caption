@@ -92,10 +92,35 @@ jobs:
           name: LiveCaptionTranslator-windows-installer
           path: installer-output/*.exe
 
+  edge-extension:
+    name: Edge extension
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Test and build
+        working-directory: extension
+        run: |
+          npm install --no-audit --no-fund
+          npm test
+          node build.mjs
+
+      - name: Zip
+        run: cd extension/dist && zip -r "$GITHUB_WORKSPACE/LiveCaptionTranslator-Edge-Extension.zip" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiveCaptionTranslator-edge-extension
+          path: LiveCaptionTranslator-Edge-Extension.zip
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [android, windows]
+    needs: [android, windows, edge-extension]
     runs-on: ubuntu-latest
     permissions:
       contents: write
