@@ -24,7 +24,7 @@ from engine import CaptionEngine
 app = FastAPI()
 MODEL = os.environ.get("LC_MODEL", "small")
 DEVICE = os.environ.get("LC_DEVICE", "auto")
-TRANSLATOR = os.environ.get("LC_TRANSLATOR", "google")
+TRANSLATOR = os.environ.get("LC_TRANSLATOR", "whisper")   # whisper | argos
 SPEED = os.environ.get("LC_SPEED", "fast")          # fast | balanced | accurate
 
 
@@ -32,6 +32,10 @@ SPEED = os.environ.get("LC_SPEED", "fast")          # fast | balanced | accurate
 async def caption_socket(ws: WebSocket, src: str = "auto", tgt: str = "en",
                          translator: str = TRANSLATOR):
     await ws.accept()
+    if translator not in ("whisper", "argos"):
+        translator = TRANSLATOR
+    if translator == "whisper" and tgt != "en":
+        translator = "argos"                        # Whisper can only translate into English
     loop = asyncio.get_running_loop()
     out: asyncio.Queue = asyncio.Queue()
 
@@ -41,7 +45,7 @@ async def caption_socket(ws: WebSocket, src: str = "auto", tgt: str = "en",
     try:
         engine = CaptionEngine(
             on_caption=lambda c: push({"type": "caption", "original": c.original,
-                                       "translated": c.translated, "note": c.note, "final": c.final,
+                                       "translated": c.translated, "note": c.note, "uid": c.uid, "final": c.final,
                                        "language": c.language}),
             on_status=lambda s: push({"type": "status", "text": s}),
             model_size=MODEL, source=src, target=tgt, translator=translator, device=DEVICE,

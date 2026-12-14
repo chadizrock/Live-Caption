@@ -10,8 +10,7 @@ python -m PyInstaller --noconfirm --clean --windowed --name LiveCaptionTranslato
   --collect-all av `
   --collect-all tokenizers `
   --collect-all pyaudiowpatch `
-  --collect-submodules deep_translator `
-  --hidden-import scipy.signal `
+  --collect-all sentencepiece `
   windows_app.py
 
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }

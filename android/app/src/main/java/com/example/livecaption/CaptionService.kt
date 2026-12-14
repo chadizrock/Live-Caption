@@ -133,9 +133,10 @@ class CaptionService : Service() {
     }
 
     // hideAfterMs: finished sentence -> short, still speaking -> safety net, status -> a bit longer
-    private fun setCaption(text: String, hideAfterMs: Long = 4000) {
+    private fun setCaption(text: String, hideAfterMs: Long = 4000, sentence: Int = 0) {
         main.post {
             val tv = overlay ?: return@post
+            tv.setTextColor(if (sentence % 2 == 0) Color.WHITE else 0xFF4DA3FF.toInt())  // white / blue
             tv.text = if (text.length > 160) "..." + text.takeLast(160) else text
             tv.visibility = View.VISIBLE
             main.removeCallbacks(hideRunnable)
@@ -152,7 +153,7 @@ class CaptionService : Service() {
                     val j = JSONObject(text)
                     if (j.getString("type") == "caption") {
                         val done = j.optBoolean("final", false)
-                        setCaption(j.optString("translated"), if (done) 1200 else 4000)
+                        setCaption(j.optString("translated"), if (done) 1200 else 4000, j.optInt("uid", 0))
                     } else {
                         setCaption(j.optString("text"), 5000)
                     }

@@ -105,12 +105,19 @@ smaller model. On Android the server uses `LC_SPEED=fast` by default (`balanced`
 
 | Option | When to use |
 |---|---|
-| Google Translate | Best quality; needs internet. Tries Google, then MyMemory, then a third service. If all fail, English captions still come from Whisper and an orange line says why. |
-| Argos | Offline after a one-time pack download (`pip install argostranslate`, run from source). |
-| Whisper -> English only | Simplest offline option, English output only. |
+| Whisper -> English | Fastest and simplest; fully offline; English captions only. |
+| Argos | Fully offline; can read other languages too. Downloads a small language pack (about 100 MB per pair) the first time; until it is ready the app uses Whisper English. |
 | Model tiny/base | Slow or old PC. |
 | Model small | Good default. |
 | Model medium / large-v3-turbo | More accurate, needs a fast PC. |
+
+**Colours:** captions are only white and blue. Every new sentence flips to the other colour, so
+separate speech is easy to tell apart (it changes per sentence, not per person).
+
+**If nothing appears after "Ready":** the app listens to the speakers chosen in *Capture audio
+from*. Pick the speakers or headphones that really play the video, and right-click the caption bar,
+tick **Show audio level**: the meter must move when sound plays. `%APPDATA%\LiveCaptionTranslator\app.log`
+also logs one health line every 5 seconds.
 
 **Notes**
 - The installer build runs on the CPU. For an NVIDIA GPU, run from source and
@@ -118,7 +125,7 @@ smaller model. On Android the server uses `LC_SPEED=fast` by default (`balanced`
 - Audio is captured from the **default output device**; restart the app after switching
   speakers/headphones.
 - Players using *exclusive* fullscreen can hide the caption bar; use borderless/windowed.
-- Music captioned as speech? `python windows_app.py --threshold 0.02`.
+- Speech detection adapts to the volume automatically. To force a fixed level: `--threshold 0.02`.
 - Settings and a log file live in `%APPDATA%\LiveCaptionTranslator`.
 
 ---------------------------------------------------------------------------------------------------
@@ -130,7 +137,7 @@ The phone captures the audio; a PC (or server) does the recognition and translat
 1. On the PC: `pip install -r requirements-server.txt` then `python server.py`. It prints an
    address such as `192.168.1.20:8765`. Phone and PC on the same Wi-Fi; allow Python through
    Windows Firewall on private networks. Optional environment variables: `LC_MODEL=base`,
-   `LC_DEVICE=cuda`, `LC_TRANSLATOR=argos`, `LC_SPEED=balanced`. There is no password, so keep it on your home network.
+   `LC_DEVICE=cuda`, `LC_TRANSLATOR=argos` (default `whisper`), `LC_SPEED=balanced`. There is no password, so keep it on your home network.
 2. On the phone: open the app, enter the address, the spoken language (`ko`, `ja`, `auto`, ...)
    and the target (`en`, `tl`, ...), press **Start captions**, and allow *Display over other
    apps*, microphone (Android requires it for audio capture) and the capture prompt.

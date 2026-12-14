@@ -1,8 +1,6 @@
 # Server for the Android app (can run on Windows, Mac or Linux)
 numpy
 faster-whisper>=1.1.0
-deep-translator
+sentencepiece
 fastapi
 uvicorn[standard]
-# optional: offline translation backend
-# argostranslate
