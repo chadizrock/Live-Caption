@@ -4,32 +4,6 @@ Real-time captions with automatic translation for **any audio playing on your de
 Korean video in VLC, YouTube in Chrome/Edge/Firefox, a game, a call -> captions in English
 (or Tagalog, Spanish, Japanese, ...) in a movable bar on top of the screen.
 
-
-
-
-### Installing
-- **Windows:** run the installer. Windows SmartScreen may say "Windows protected your PC" because the
-  installer is not code-signed: click **More info -> Run anyway**. After installing, start
-  *Live Caption Translator* from the Start menu. First start downloads the speech model.
-- **Android:** copy the APK to the phone, open it, and allow *Install unknown apps* when asked.
-  Android 10 or newer. The app also needs `server.py` running on a PC (see below).
-
-### Optional: a stable Android signing key
-Without this, every build gets a different temporary key, so a new APK cannot update an older
-one (uninstall the old app first). To fix that, create a key once:
-
-
-then in the repo go to *Settings -> Secrets and variables -> Actions* and add:
-`ANDROID_KEYSTORE_BASE64` (the file as base64: PowerShell
-`[Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks"))`), `ANDROID_KEYSTORE_PASSWORD`,
-`ANDROID_KEY_ALIAS` (`livecaption`), `ANDROID_KEY_PASSWORD`. Keep `release.jks` somewhere safe
-and never commit it.
-
-### If a build fails
-Open the failed run, click the red step, and copy the last 30 lines of the log. The Windows job
-runs a self-test of the built app (it loads the speech model once), so most packaging problems show
-up right there.
-
 ---------------------------------------------------------------------------------------------------
 
 ## Windows app
