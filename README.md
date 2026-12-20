@@ -4,52 +4,8 @@ Real-time captions with automatic translation for **any audio playing on your de
 Korean video in VLC, YouTube in Chrome/Edge/Firefox, a game, a call -> captions in English
 (or Tagalog, Spanish, Japanese, ...) in a movable bar on top of the screen.
 
-```
-engine.py          shared core: audio -> speech recognition (Whisper) -> translation
-windows_app.py     Windows app: captures system audio + caption overlay + settings window
-server.py          runs the engine for the Android app
-android/           Android app (complete Gradle project, Kotlin)
-extension/         Microsoft Edge / Chrome extension (captions inside the browser)
-installer/         PyInstaller + Inno Setup files that make the Windows installer
-.github/workflows/ build.yml - builds the APK and the Windows installer automatically
-```
 
----------------------------------------------------------------------------------------------------
 
-## Get the APK and the Windows installer from GitHub
-
-### 1. Upload the project
-Install Git (or GitHub Desktop), create an empty repository on github.com, then in this folder:
-
-```
-git init
-git add .
-git commit -m "Live Caption Translator"
-git branch -M main
-git remote add origin https://github.com/YOUR-NAME/YOUR-REPO.git
-git push -u origin main
-```
-Use Git or GitHub Desktop rather than the website's "upload files" button: the website often
-skips the hidden `.github` folder, and then nothing gets built.
-
-### 2. Let GitHub build it
-Open the **Actions** tab of your repo. The workflow *Build APK and Windows installer* starts by
-itself after the push (about 5 minutes for Android, 10-15 for Windows). When both jobs are green,
-open the run and download from **Artifacts**:
-
-- `LiveCaptionTranslator-apk` -> `LiveCaptionTranslator.apk`
-- `LiveCaptionTranslator-windows-installer` -> `LiveCaptionTranslator-Setup-0.0.0-dev.exe`
-- `LiveCaptionTranslator-edge-extension` -> `LiveCaptionTranslator-Edge-Extension.zip`
-
-(Artifacts are zipped by GitHub; unzip once. They are kept for 90 days.)
-
-### 3. Make a proper download page (Release)
-```
-git tag v1.0.0
-git push origin v1.0.0
-```
-This builds again and publishes a **Release** with both files attached, so anyone can download
-them from the *Releases* section on your repo page.
 
 ### Installing
 - **Windows:** run the installer. Windows SmartScreen may say "Windows protected your PC" because the
@@ -62,9 +18,7 @@ them from the *Releases* section on your repo page.
 Without this, every build gets a different temporary key, so a new APK cannot update an older
 one (uninstall the old app first). To fix that, create a key once:
 
-```
-keytool -genkeypair -v -keystore release.jks -alias livecaption -keyalg RSA -keysize 2048 -validity 10000
-```
+
 then in the repo go to *Settings -> Secrets and variables -> Actions* and add:
 `ANDROID_KEYSTORE_BASE64` (the file as base64: PowerShell
 `[Convert]::ToBase64String([IO.File]::ReadAllBytes("release.jks"))`), `ANDROID_KEYSTORE_PASSWORD`,
